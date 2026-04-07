@@ -1,7 +1,15 @@
-import { useState } from 'react'
-import { Button, StyleSheet, Text, View } from 'react-native'
-import { FlashList } from '@shopify/flash-list'
-import Animated from 'react-native-reanimated'
+import {
+  useCallback,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from 'react'
+import { Button, StyleSheet, Text, View, type ViewProps } from 'react-native'
+import { FlashList, type FlashListRef } from '@shopify/flash-list'
+import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated'
+
+// ─── Data ────────────────────────────────────────────────────────────────────
 
 const INITIAL_DATA = Array.from({ length: 20 }, (_, i) => ({
   id: String(i),
@@ -10,73 +18,174 @@ const INITIAL_DATA = Array.from({ length: 20 }, (_, i) => ({
 
 const EXTRA_ITEM = { id: 'inserted', label: 'INSERTED ITEM' }
 
+// ─── CellRendererComponent (mirrors ListCellRendererComponent) ───────────────
+
+type AnimationMode = 'layout' | 'presence' | 'none'
+
+type CellAnimatorMethods = {
+  startAnimating: (mode: Exclude<AnimationMode, 'none'>) => void
+  stopAnimating: () => void
+}
+
+function CellRendererComponent({
+  style,
+  animator,
+  children,
+  ...props
+}: ViewProps & { index: number; animator?: Ref<CellAnimatorMethods> }) {
+  const [animationMode, setAnimationMode] = useState<AnimationMode>(
+    animator ? 'presence' : 'none'
+  )
+  const previousAnimationMode = useRef(animationMode)
+
+  useImperativeHandle(animator, () => ({
+    startAnimating: (mode: AnimationMode) => {
+      setAnimationMode((previous) => {
+        if (previous === mode) return previous
+        previousAnimationMode.current = previous
+        return mode
+      })
+    },
+    stopAnimating: () => {
+      requestAnimationFrame(() => {
+        setAnimationMode(previousAnimationMode.current ?? 'none')
+      })
+    },
+  }))
+
+  const hasLayoutAnimations = animationMode === 'layout' || animationMode === 'all'
+  const hasPresenceAnimations = animationMode === 'presence' || animationMode === 'all'
+
+  return (
+    <Animated.View
+      {...props}
+      style={[
+        style,
+        {
+          transitionProperty: hasLayoutAnimations
+            ? ['top', 'opacity']
+            : undefined,
+          transitionDuration: hasLayoutAnimations
+            ? ['500ms', '500ms']
+            : undefined,
+        },
+      ]}
+    >
+      <Animated.View
+        style={{ flex: 1 }}
+        entering={
+          hasPresenceAnimations
+            ? FadeInDown.springify(600).dampingRatio(0.7)
+            : undefined
+        }
+        exiting={hasPresenceAnimations ? FadeOut.duration(200) : undefined}
+      >
+        {children}
+      </Animated.View>
+    </Animated.View>
+  )
+}
+
+// ─── App ─────────────────────────────────────────────────────────────────────
+
 /**
  * Reproduction for reanimated 4.3.0 regression:
- * Dynamically toggling CSS transition styles on Animated.View while simultaneously
- * inserting/removing items from the list causes cells to disappear permanently.
+ *
+ * Uses the same pattern as our production app:
+ * - FlashList with a custom CellRendererComponent using Animated.View
+ * - Cells have two animation modes: 'presence' (entering/exiting) and 'layout' (CSS transitions)
+ * - prepareForLayoutAnimationRender() switches visible cells to 'layout' mode via imperative refs
+ * - After a timeout, cells switch back to 'presence' mode
  *
  * Steps to reproduce:
  * 1. Run on Android with reanimated 4.3.0
- * 2. Tap "Enable transitions & insert item" — transitions turn on and an item is inserted
- * 3. Tap "Disable transitions & remove item" — transitions turn off and the item is removed
+ * 2. Tap "Insert item" — switches cells to layout mode, inserts an item, then reverts after 700ms
+ * 3. Tap "Remove item" — same toggle, removes the item
  * 4. List cells disappear and don't recover
  *
  * Works correctly on reanimated 4.2.1.
  */
 export default function App() {
-  const [transitionsActive, setTransitionsActive] = useState(false)
   const [data, setData] = useState(INITIAL_DATA)
+  const [hasExtra, setHasExtra] = useState(false)
 
-  const enableAndInsert = () => {
-    setTransitionsActive(true)
+  const listRef = useRef<FlashListRef<(typeof INITIAL_DATA)[0]>>(null)
+  const cellAnimatorRefs = useRef<Record<number, CellAnimatorMethods | null>>(
+    {}
+  )
+  const viewableIndices = useRef<Set<number>>(new Set())
+
+  const prepareForLayoutAnimationRender = () => {
+    viewableIndices.current.forEach((index) => {
+      cellAnimatorRefs.current[index]?.startAnimating('layout')
+    })
+
+    // Revert to presence mode after animation completes
+    setTimeout(() => {
+      viewableIndices.current.forEach((index) => {
+        cellAnimatorRefs.current[index]?.stopAnimating()
+      })
+    }, 700)
+  }
+
+  const insertItem = () => {
+    prepareForLayoutAnimationRender()
     setData((prev) => [prev[0], EXTRA_ITEM, ...prev.slice(1)])
+    setHasExtra(true)
   }
 
-  const disableAndRemove = () => {
-    setTransitionsActive(false)
+  const removeItem = () => {
+    prepareForLayoutAnimationRender()
     setData((prev) => prev.filter((item) => item.id !== 'inserted'))
+    setHasExtra(false)
   }
+
+  const WrappedCellRenderer = useCallback(
+    ({ style, ...cellProps }: ViewProps & { index: number }) => {
+      const storeAnimator: Ref<CellAnimatorMethods> = (el) => {
+        cellAnimatorRefs.current[cellProps.index] = el
+      }
+
+      return (
+        <CellRendererComponent
+          {...cellProps}
+          animator={storeAnimator}
+          style={style}
+        />
+      )
+    },
+    []
+  )
 
   return (
     <View style={styles.container}>
       <Text style={styles.title}>Reanimated CSS Transition Bug</Text>
       <Text style={styles.subtitle}>
-        Toggle transitions while inserting/removing a list item
+        Insert then remove an item — cells disappear on 4.3.0
       </Text>
       <View style={styles.buttons}>
         <Button
-          title="Enable transitions & insert item"
-          onPress={enableAndInsert}
-          disabled={transitionsActive}
+          title="Insert item"
+          onPress={insertItem}
+          disabled={hasExtra}
         />
         <Button
-          title="Disable transitions & remove item"
-          onPress={disableAndRemove}
-          disabled={!transitionsActive}
+          title="Remove item"
+          onPress={removeItem}
+          disabled={!hasExtra}
         />
       </View>
       <FlashList
+        ref={listRef}
         data={data}
         keyExtractor={(item) => item.id}
         estimatedItemSize={57}
-        CellRendererComponent={({ children, style, ...props }) => (
-          <Animated.View
-            {...props}
-            style={[
-              style,
-              {
-                transitionProperty: transitionsActive
-                  ? ['top', 'opacity']
-                  : undefined,
-                transitionDuration: transitionsActive
-                  ? ['500ms', '500ms']
-                  : undefined,
-              },
-            ]}
-          >
-            {children}
-          </Animated.View>
-        )}
+        CellRendererComponent={WrappedCellRenderer}
+        onViewableItemsChanged={({ viewableItems }) => {
+          viewableIndices.current = new Set(
+            viewableItems?.flatMap(({ index }) => index ?? []) ?? []
+          )
+        }}
         renderItem={({ item }) => (
           <View
             style={[
