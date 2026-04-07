@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Button, FlatList, StyleSheet, Text, View } from 'react-native'
+import { Button, StyleSheet, Text, View } from 'react-native'
+import { FlashList } from '@shopify/flash-list'
 import Animated from 'react-native-reanimated'
 
 const INITIAL_DATA = Array.from({ length: 20 }, (_, i) => ({
@@ -54,9 +55,10 @@ export default function App() {
           disabled={!transitionsActive}
         />
       </View>
-      <FlatList
+      <FlashList
         data={data}
         keyExtractor={(item) => item.id}
+        estimatedItemSize={57}
         CellRendererComponent={({ children, style, ...props }) => (
           <Animated.View
             {...props}
