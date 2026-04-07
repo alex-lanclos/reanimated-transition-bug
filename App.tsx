@@ -16,8 +16,6 @@ const INITIAL_DATA = Array.from({ length: 20 }, (_, i) => ({
   label: `Item ${i}`,
 }))
 
-const EXTRA_ITEM = { id: 'inserted', label: 'INSERTED ITEM' }
-
 // ─── CellRendererComponent (mirrors ListCellRendererComponent) ───────────────
 
 type AnimationMode = 'layout' | 'presence' | 'none'
@@ -100,14 +98,12 @@ function CellRendererComponent({
  * Steps to reproduce:
  * 1. Run on Android with reanimated 4.3.0
  * 2. Tap "Insert item" — switches cells to layout mode, inserts an item, then reverts after 700ms
- * 3. Tap "Remove item" — same toggle, removes the item
- * 4. List cells disappear and don't recover
+ * 3. List cells disappear and don't recover
  *
  * Works correctly on reanimated 4.2.1.
  */
 export default function App() {
   const [data, setData] = useState(INITIAL_DATA)
-  const [hasExtra, setHasExtra] = useState(false)
 
   const listRef = useRef<FlashListRef<(typeof INITIAL_DATA)[0]>>(null)
   const cellAnimatorRefs = useRef<Record<number, CellAnimatorMethods | null>>(
@@ -128,16 +124,15 @@ export default function App() {
     }, 700)
   }
 
+  const itemCounter = useRef(0)
+
   const insertItem = () => {
     prepareForLayoutAnimationRender()
-    setData((prev) => [prev[0], EXTRA_ITEM, ...prev.slice(1)])
-    setHasExtra(true)
-  }
-
-  const removeItem = () => {
-    prepareForLayoutAnimationRender()
-    setData((prev) => prev.filter((item) => item.id !== 'inserted'))
-    setHasExtra(false)
+    const newItem = {
+      id: `inserted-${itemCounter.current++}`,
+      label: `INSERTED ITEM ${itemCounter.current}`,
+    }
+    setData((prev) => [prev[0], newItem, ...prev.slice(1)])
   }
 
   const WrappedCellRenderer = useCallback(
@@ -161,19 +156,10 @@ export default function App() {
     <View style={styles.container}>
       <Text style={styles.title}>Reanimated CSS Transition Bug</Text>
       <Text style={styles.subtitle}>
-        Insert then remove an item — cells disappear on 4.3.0
+        Insert an item while toggling CSS transitions — cells disappear on 4.3.0
       </Text>
       <View style={styles.buttons}>
-        <Button
-          title="Insert item"
-          onPress={insertItem}
-          disabled={hasExtra}
-        />
-        <Button
-          title="Remove item"
-          onPress={removeItem}
-          disabled={!hasExtra}
-        />
+        <Button title="Insert item" onPress={insertItem} />
       </View>
       <FlashList
         ref={listRef}
@@ -190,7 +176,7 @@ export default function App() {
           <View
             style={[
               styles.item,
-              item.id === 'inserted' && styles.insertedItem,
+              item.id.startsWith('inserted') && styles.insertedItem,
             ]}
           >
             <Text>{item.label}</Text>
